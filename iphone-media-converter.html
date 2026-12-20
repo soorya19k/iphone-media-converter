@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iPhone media converter</title>
+<meta name="description" content="Convert HEIC photos to JPEG and MOV/HEVC videos to MP4 in your browser. Folder structure is kept and nothing is uploaded.">
+<style>
+:root{--bg:#f3f1ec;--fg:#1d1d1b;--mut:#6b6a65;--card:#fff;--line:#d9d6ce;--ac:#1f5c4d;--acfg:#fff;--bad:#a3261c}
+@media(prefers-color-scheme:dark){:root{--bg:#161715;--fg:#ecebe6;--mut:#9a9890;--card:#202220;--line:#33352f;--ac:#6cc4aa;--acfg:#0f1a16;--bad:#ff8a7d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 Georgia,"Times New Roman",serif}
+main{max-width:720px;margin:0 auto;padding:40px 20px 64px}
+h1{font-size:2rem;line-height:1.15;margin:0 0 8px;letter-spacing:-.01em}
+h2{font-size:1.1rem;margin:32px 0 8px}
+p{margin:0 0 12px}.mut{color:var(--mut)}
+.ui{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.row{display:flex;gap:12px;align-items:center;border:1px solid var(--line);background:var(--card);padding:12px 14px;margin-bottom:10px;border-radius:6px}
+.row b{min-width:84px}.row span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mut)}
+button{font:600 .95rem system-ui,sans-serif;padding:9px 16px;border-radius:6px;border:1px solid var(--ac);background:transparent;color:var(--ac);cursor:pointer}
+button.go{background:var(--ac);color:var(--acfg)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+.opts{display:flex;flex-wrap:wrap;gap:18px;margin:14px 0}
+.opts label{display:flex;gap:8px;align-items:center;font-size:.92rem}
+input[type=number]{width:64px;padding:5px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--fg)}
+progress{width:100%;height:12px;accent-color:var(--ac)}
+#stat{font-size:.92rem;margin:8px 0}
+#log{max-height:220px;overflow:auto;font:12.5px/1.5 ui-monospace,Consolas,monospace;background:var(--card);border:1px solid var(--line);padding:10px;border-radius:6px;white-space:pre-wrap}
+#log:empty{display:none}.err{color:var(--bad)}
+#warn{border-left:4px solid var(--bad);background:var(--card);padding:12px 14px;margin:16px 0;display:none}
+.note{border:1px solid var(--line);background:var(--card);padding:6px 18px;border-radius:6px}
+.note li{margin:7px 0}
+table{border-collapse:collapse;width:100%;font-size:.92rem}
+td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
+</style>
+</head>
+<body>
+<main>
+<h1>iPhone media converter</h1>
+<p class="mut">Pick a folder of iPhone photos and videos. HEIC becomes JPEG, MOV/HEVC/MKV becomes MP4, and everything else is copied as it is. Subfolders and file names stay the same. Your files never leave this computer.</p>
+
+<div id="warn" class="ui"></div>
+
+<div class="ui">
+<div class="row"><b>Input</b><span id="inName">No folder chosen</span><button id="pickIn">Choose folder</button></div>
+<div class="row"><b>Output</b><span id="outName">No folder chosen</span><button id="pickOut">Choose folder</button></div>
+
+<div class="opts">
+<label>JPEG quality <input type="number" id="q" min="1" max="100" value="90"></label>
+<label>Parallel jobs <input type="number" id="wk" min="1" max="16"></label>
+<label><input type="checkbox" id="ow"> Redo files that already exist</label>
+</div>
+
+<button class="go" id="start" disabled>Start conversion</button>
+<button id="stop" disabled>Stop</button>
+
+<p id="stat" aria-live="polite"></p>
+<progress id="bar" value="0" max="1" hidden></progress>
+<div id="log"></div>
+</div>
+
+<h2>Notes and limitations</h2>
+<ul class="note ui">
+<li><b>Browser:</b> Chrome, Edge or Opera on a desktop. Firefox, Safari and phones cannot write to a chosen folder.</li>
+<li><b>Folders:</b> Chrome blocks Desktop, Documents, Downloads, drive roots and system folders. Choose a subfolder inside them. Input and output must be different folders, neither inside the other.</li>
+<li><b>Keep the tab open and visible.</b> Background tabs are slowed down by the browser. The page asks your computer not to sleep while it runs.</li>
+<li><b>Photos:</b> the date, GPS and camera details (EXIF) are copied into the JPEG. The embedded colour profile is not, so Display P3 photos can look very slightly less saturated.</li>
+<li><b>File dates:</b> browsers cannot set a file's modified date, so every output file gets today's date. Your Python script keeps the original dates.</li>
+<li><b>Videos:</b> they are repackaged to MP4 in memory, so videos above roughly 2 GB may fail. If a video cannot be repackaged, the original file is copied unchanged and listed in the log. Large batches of long videos are better handled by the Python script.</li>
+<li><b>Speed:</b> expect roughly 2 to 5 times slower than the Python script. Fewer parallel jobs keep the computer responsive.</li>
+<li><b>Name clashes:</b> if <code>IMG_1.HEIC</code> and <code>IMG_1.jpg</code> are in the same folder, the original JPG is kept and the converted one is saved as <code>IMG_1_converted.jpg</code>.</li>
+<li><b>Resume:</b> files that already exist in the output are skipped, so you can stop and run again. Files are written only when complete, so a stopped run leaves no half-written files.</li>
+<li><b>Internet:</b> the HEIC decoder and video library load from a public CDN when the page opens. Host them yourself for fully offline use.</li>
+<li><b>Hidden junk files</b> such as Thumbs.db, desktop.ini and .DS_Store are ignored.</li>
+</ul>
+
+<h2>What gets converted</h2>
+<table class="ui">
+<tr><th>Input</th><th>Action</th><th>Output</th></tr>
+<tr><td>.heic, .heif</td><td>Convert</td><td>.jpg</td></tr>
+<tr><td>.mov, .hevc, .mkv</td><td>Repackage, no re-encoding</td><td>.mp4</td></tr>
+<tr><td>.mp4, .jpg, .png, anything else</td><td>Copy unchanged</td><td>same name</td></tr>
+</table>
+</main>
+
+<script>
+const IMG=new Set(['.heic','.heif']), VID=new Set(['.hevc','.mov','.mkv']);
+const IGN=new Set(['thumbs.db','desktop.ini','.ds_store']);
+const HEIF_JS='https://cdn.jsdelivr.net/npm/libheif-js@1.18.2/libheif-wasm/libheif-bundle.js';
+const MB_JS='https://cdn.jsdelivr.net/npm/mediabunny@1.0.0/+esm';
+const $=id=>document.getElementById(id);
+let inDir,outDir,stopFlag=false,mb;
+$('wk').value=Math.max(1,Math.floor((navigator.hardwareConcurrency||4)/2));
+
+if(!('showDirectoryPicker' in window)||!window.isSecureContext){
+  $('warn').style.display='block';
+  $('warn').textContent='This browser cannot write to a folder, or the page is not on HTTPS. Open it in Chrome or Edge on a desktop computer.';
+  $('pickIn').disabled=$('pickOut').disabled=true;
+}
+const ready=()=>$('start').disabled=!(inDir&&outDir);
+$('pickIn').onclick=async()=>{try{inDir=await showDirectoryPicker({id:'in',mode:'read'});$('inName').textContent=inDir.name;ready()}catch{}};
+$('pickOut').onclick=async()=>{try{outDir=await showDirectoryPicker({id:'out',mode:'readwrite'});$('outName').textContent=outDir.name;ready()}catch{}};
+$('stop').onclick=()=>{stopFlag=true;$('stop').disabled=true};
+const log=(t,bad)=>{const d=document.createElement('div');if(bad)d.className='err';d.textContent=t;$('log').append(d);$('log').scrollTop=1e9};
+
+/* ---- HEIC decoder runs in Web Workers ---- */
+const workerSrc=`importScripts('${HEIF_JS}');let lib;
+onmessage=async e=>{const{buf,q}=e.data;try{
+ lib=lib||await libheif();
+ const imgs=new lib.HeifDecoder().decode(new Uint8Array(buf));
+ if(!imgs.length)throw new Error('no image found');
+ const im=imgs[0],w=im.get_width(),h=im.get_height();
+ const cv=new OffscreenCanvas(w,h),cx=cv.getContext('2d'),data=cx.createImageData(w,h);
+ await new Promise((ok,no)=>im.display(data,r=>r?ok():no(new Error('decode failed'))));
+ cx.putImageData(data,0,0);
+ const b=await cv.convertToBlob({type:'image/jpeg',quality:q/100});
+ const jpg=await b.arrayBuffer();postMessage({jpg},[jpg]);
+}catch(err){postMessage({err:String(err&&err.message||err)})}};`;
+const workerURL=URL.createObjectURL(new Blob([workerSrc],{type:'text/javascript'}));
+const call=(w,msg,tr)=>new Promise((ok,no)=>{
+  w.onmessage=e=>e.data.err?no(new Error(e.data.err)):ok(e.data.jpg);
+  w.onerror=()=>no(new Error('decoder failed to load'));
+  w.postMessage(msg,tr)});
+
+/* ---- copy EXIF from the HEIC into the JPEG ---- */
+function exifFrom(u8){
+  for(let i=0;i<u8.length-16;i++){
+    if(u8[i]!==69||u8[i+1]!==120||u8[i+2]!==105||u8[i+3]!==102||u8[i+4]||u8[i+5])continue;
+    const t=i+6,le=u8[t]===73;if(!le&&u8[t]!==77)continue;
+    const dv=new DataView(u8.buffer,u8.byteOffset+t,Math.min(70000,u8.length-t));
+    const g16=o=>dv.getUint16(o,le),g32=o=>dv.getUint32(o,le),sz=[0,1,1,2,4,8,1,1,2,4,8,4,8];
+    let end=8;
+    const walk=(o,d)=>{
+      if(d>2||o+2>dv.byteLength)return;
+      const n=g16(o);end=Math.max(end,o+2+n*12+4);
+      for(let k=0;k<n;k++){
+        const e=o+2+k*12;if(e+12>dv.byteLength)return;
+        const tag=g16(e),len=(sz[g16(e+2)]||1)*g32(e+4);
+        if(tag===0x112)dv.setUint16(e+8,1,le);           /* pixels are already rotated */
+        if(len>4)end=Math.max(end,g32(e+8)+len);
+        if(tag===0x8769||tag===0x8825)walk(g32(e+8),d+1);
+      }
+      if(d===0)dv.setUint32(o+2+n*12,0,le);              /* drop the thumbnail link */
+    };
+    try{walk(g32(4),0)}catch{return null}
+    return end>65000?null:u8.slice(t,t+end);
+  }
+  return null;
+}
+function withExif(jpg,exif){
+  if(!exif)return new Blob([jpg],{type:'image/jpeg'});
+  const len=2+6+exif.length,h=new Uint8Array([0xFF,0xE1,len>>8,len&255,69,120,105,102,0,0]);
+  return new Blob([jpg.slice(0,2),h,exif,jpg.slice(2)],{type:'image/jpeg'});
+}
+
+/* ---- video: repackage to MP4 without re-encoding ---- */
+async function remux(file){
+  mb=mb||await import(MB_JS);
+  const input=new mb.Input({source:new mb.BlobSource(file),formats:mb.ALL_FORMATS});
+  const target=new mb.BufferTarget();
+  const output=new mb.Output({format:new mb.Mp4OutputFormat(),target});
+  const conv=await mb.Conversion.init({input,output});
+  if(!conv.isValid)throw new Error('format not supported');
+  await conv.execute();
+  return new Blob([target.buffer],{type:'video/mp4'});
+}
+
+/* ---- folder helpers ---- */
+async function* walk(dir,path=[]){
+  for await(const[name,h]of dir.entries()){
+    if(h.kind==='directory')yield*walk(h,[...path,name]);
+    else if(!IGN.has(name.toLowerCase()))yield{h,path:[...path,name]};
+  }
+}
+const getDir=async(root,parts,create)=>{let d=root;for(const p of parts)d=await d.getDirectoryHandle(p,{create});return d};
+const exists=async p=>{try{const d=await getDir(outDir,p.slice(0,-1),false);await d.getFileHandle(p.at(-1));return true}catch{return false}};
+async function save(p,data){
+  const d=await getDir(outDir,p.slice(0,-1),true);
+  const w=await(await d.getFileHandle(p.at(-1),{create:true})).createWritable();
+  if(data instanceof File)await data.stream().pipeTo(w);
+  else{await w.write(data);await w.close()}
+}
+
+/* ---- plan: same naming rules as the Python script ---- */
+function plan(files){
+  const E=files.map(f=>{
+    const n=f.path.at(-1),i=n.lastIndexOf('.'),stem=i>0?n.slice(0,i):n,ext=i>0?n.slice(i).toLowerCase():'',dir=f.path.slice(0,-1);
+    let kind='copy',out=f.path;
+    if(IMG.has(ext)){kind='img';out=[...dir,stem+'.jpg']}
+    else if(VID.has(ext)){kind='vid';out=[...dir,stem+'.mp4']}
+    return{...f,kind,out};
+  });
+  E.sort((a,b)=>(a.kind!=='copy')-(b.kind!=='copy'));          /* copies claim names first */
+  const claimed=new Set();
+  for(const e of E){
+    let k=e.out.join('/').toLowerCase();
+    if(e.kind!=='copy'&&claimed.has(k)){
+      const nm=e.out.at(-1),i=nm.lastIndexOf('.');
+      for(let n=0;;n++){
+        const c=[...e.out.slice(0,-1),nm.slice(0,i)+(n?'_converted'+n:'_converted')+nm.slice(i)],kk=c.join('/').toLowerCase();
+        if(!claimed.has(kk)){e.out=c;k=kk;break}
+      }
+    }
+    claimed.add(k);
+  }
+  return E;
+}
+
+/* ---- run ---- */
+$('start').onclick=async()=>{
+  $('log').textContent='';stopFlag=false;
+  const a=await inDir.resolve(outDir),b=await outDir.resolve(inDir);
+  if(a!==null||b!==null||await inDir.isSameEntry(outDir)){log('Input and output must be different folders, and neither can be inside the other.',1);return}
+  try{await outDir.requestPermission({mode:'readwrite'})}catch{}
+  ['start','pickIn','pickOut'].forEach(i=>$(i).disabled=true);$('stop').disabled=false;
+  let wake;try{wake=await navigator.wakeLock.request('screen')}catch{}
+  $('stat').textContent='Scanning folders…';
+  const files=[];for await(const f of walk(inDir))files.push(f);
+  const jobs=plan(files),total=jobs.length,lanes=Math.max(1,Math.min(16,+$('wk').value||1)),q=Math.min(100,Math.max(1,+$('q').value||90)),ow=$('ow').checked;
+  const c={conv:0,copy:0,skip:0,fail:0};let next=0,done=0;
+  $('bar').hidden=false;$('bar').max=Math.max(1,total);
+  const upd=()=>{$('bar').value=done;$('stat').textContent=`${done} of ${total} files. Converted ${c.conv}, copied ${c.copy}, skipped ${c.skip}, failed ${c.fail}.`};
+  upd();
+  const lane=async()=>{
+    const w=new Worker(workerURL);
+    while(!stopFlag&&next<total){
+      const j=jobs[next++];
+      try{
+        if(!ow&&await exists(j.out)){c.skip++}
+        else{
+          const file=await j.h.getFile();
+          if(j.kind==='img'){
+            const buf=await file.arrayBuffer(),exif=exifFrom(new Uint8Array(buf));
+            const jpg=await call(w,{buf,q},[buf]);
+            await save(j.out,withExif(new Uint8Array(jpg),exif));c.conv++;
+          }else if(j.kind==='vid'){
+            try{await save(j.out,await remux(file));c.conv++}
+            catch(err){
+              const orig=j.path||j.h.name;const keep=[...j.out.slice(0,-1),j.h.name];
+              await save(keep,file);c.copy++;
+              log(`Could not repackage ${j.path.join('/')} (${err.message}). Copied the original instead.`,1);
+            }
+          }else{await save(j.out,file);c.copy++}
+        }
+      }catch(err){c.fail++;log(`FAILED ${j.path.join('/')}: ${err.message}`,1)}
+      done++;upd();
+    }
+    w.terminate();
+  };
+  await Promise.all(Array.from({length:lanes},lane));
+  if(wake)wake.release().catch(()=>{});
+  $('stat').textContent+=stopFlag?' Stopped. Run again to continue where it left off.':' Finished.';
+  $('pickIn').disabled=$('pickOut').disabled=false;$('start').disabled=false;$('stop').disabled=true;
+};
+</script>
+</body>
+</html>
